@@ -64,6 +64,10 @@ import type {
   ChatPendingTask,
   PendingChatTasksResponse,
   SendChatMessageResponse,
+  ChangeSet,
+  FileChangeDetail,
+  FileSnapshot,
+  ChangedFile,
   Project,
   CreateProjectRequest,
   UpdateProjectRequest,
@@ -1813,5 +1817,85 @@ export class ApiClient {
 
   async listIssuePullRequests(issueId: string): Promise<{ pull_requests: GitHubPullRequest[] }> {
     return this.fetch(`/api/issues/${issueId}/pull-requests`);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Code artifact methods (diff view / version history)
+  // ---------------------------------------------------------------------------
+
+  async listChangeSets(
+    sessionId: string,
+    params?: { taskId?: string },
+  ): Promise<ChangeSet[]> {
+    const query = params?.taskId ? `?task_id=${params.taskId}` : "";
+    return this.fetch(`/api/chat/sessions/${sessionId}/change-sets${query}`);
+  }
+
+  async listFileChanges(
+    sessionId: string,
+    changeSetId: string,
+  ): Promise<FileChangeDetail[]> {
+    return this.fetch(
+      `/api/chat/sessions/${sessionId}/change-sets/${changeSetId}/file-changes`,
+    );
+  }
+
+  async listChangedFiles(sessionId: string): Promise<ChangedFile[]> {
+    return this.fetch(`/api/chat/sessions/${sessionId}/changed-files`);
+  }
+
+  async listFileHistory(sessionId: string, filePath: string): Promise<FileSnapshot[]> {
+    return this.fetch(
+      `/api/chat/sessions/${sessionId}/files/history?path=${encodeURIComponent(filePath)}`,
+    );
+  }
+
+  async getFileSnapshot(sessionId: string, snapshotId: string): Promise<FileSnapshot> {
+    return this.fetch(
+      `/api/chat/sessions/${sessionId}/file-snapshots/${snapshotId}`,
+    );
+  }
+
+  async getFileDiff(
+    sessionId: string,
+    fromSnapshotId: string,
+    toSnapshotId: string,
+  ): Promise<{ diff_content: string; is_binary: boolean; from_path?: string; to_path?: string }> {
+    return this.fetch(
+      `/api/chat/sessions/${sessionId}/files/diff?from=${fromSnapshotId}&to=${toSnapshotId}`,
+    );
+  }
+
+  async updateFileChangeReview(
+    sessionId: string,
+    fileChangeId: string,
+    reviewStatus: "pending" | "accepted" | "rejected",
+  ): Promise<FileChangeDetail> {
+    return this.fetch(
+      `/api/chat/sessions/${sessionId}/file-changes/${fileChangeId}/review`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ review_status: reviewStatus }),
+      },
+    );
+  }
+
+  async getFileChangeDiff(
+    sessionId: string,
+    fileChangeId: string,
+    compare: "incremental" | "original" = "incremental",
+  ): Promise<{
+    compare_mode: "incremental" | "original";
+    diff_content: string;
+    is_binary: boolean;
+    is_truncated?: boolean;
+    lines_added?: number;
+    lines_removed?: number;
+  }> {
+    const qs =
+      compare === "original" ? "?compare=original" : "?compare=incremental";
+    return this.fetch(
+      `/api/chat/sessions/${sessionId}/file-changes/${fileChangeId}/diff${qs}`,
+    );
   }
 }

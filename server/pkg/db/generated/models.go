@@ -665,3 +665,58 @@ type WorkspaceInvitation struct {
 	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
 	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
 }
+
+type ChangeSet struct {
+	ID                 pgtype.UUID        `json:"id"`
+	ChatSessionID      pgtype.UUID        `json:"chat_session_id"`
+	TaskID             pgtype.UUID        `json:"task_id"`
+	RepoUrl            pgtype.Text        `json:"repo_url"`
+	RepoResourceID     pgtype.UUID        `json:"repo_resource_id"`
+	WorktreePath       pgtype.Text        `json:"worktree_path"`
+	BaseSha            pgtype.Text        `json:"base_sha"`
+	HeadSha            pgtype.Text        `json:"head_sha"`
+	Status             string             `json:"status"`
+	Summary            pgtype.Text        `json:"summary"`
+	TotalFilesChanged  int32              `json:"total_files_changed"`
+	TotalLinesAdded    int32              `json:"total_lines_added"`
+	TotalLinesRemoved  int32              `json:"total_lines_removed"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
+}
+
+type FileChange struct {
+	ID             pgtype.UUID        `json:"id"`
+	ChangeSetID    pgtype.UUID        `json:"change_set_id"`
+	ChatSessionID  pgtype.UUID        `json:"chat_session_id"`
+	TaskID         pgtype.UUID        `json:"task_id"`
+	FilePath       string             `json:"file_path"`
+	OldPath        pgtype.Text        `json:"old_path"`
+	ChangeType     string             `json:"change_type"`
+	DiffContent    string             `json:"diff_content"`
+	LinesAdded     int32              `json:"lines_added"`
+	LinesRemoved   int32              `json:"lines_removed"`
+	OldSnapshotID  pgtype.UUID        `json:"old_snapshot_id"`
+	NewSnapshotID  pgtype.UUID        `json:"new_snapshot_id"`
+	IsBinary       bool               `json:"is_binary"`
+	IsTruncated    bool               `json:"is_truncated"`
+	ReviewStatus   string             `json:"review_status"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+}
+
+type FileSnapshot struct {
+	ID                 pgtype.UUID        `json:"id"`
+	ChatSessionID      pgtype.UUID        `json:"chat_session_id"`
+	RepoUrl            pgtype.Text        `json:"repo_url"`
+	RepoResourceID     pgtype.UUID        `json:"repo_resource_id"`
+	WorktreePath       pgtype.Text        `json:"worktree_path"`
+	FilePath           string             `json:"file_path"`
+	Content            pgtype.Text        `json:"content"`
+	ContentSha256      string             `json:"content_sha256"`
+	SizeBytes          int64              `json:"size_bytes"`
+	VersionNumber      int32              `json:"version_number"`
+	SourceTaskID       pgtype.UUID        `json:"source_task_id"`
+	SourceChangeSetID  pgtype.UUID        `json:"source_change_set_id"`
+	IsBinary           bool               `json:"is_binary"`
+	IsTruncated        bool               `json:"is_truncated"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+}

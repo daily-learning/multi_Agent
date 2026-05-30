@@ -59,7 +59,9 @@
     "others": "其他",
     "no_agents": "暂无智能体",
     "active_group": "进行中",
-    "archived_group_other": "{{count}} 条已归档"
+    "archived_group_other": "{{count}} 条已归档",
+    "session_gone_toast": "此对话已不存在，请新建对话。",
+    "send_failed_toast": "消息发送失败，请重试。"
   },
   "empty_state": {
     "first_time_title": "和你的智能体对话",

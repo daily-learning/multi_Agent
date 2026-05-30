@@ -244,6 +244,34 @@ func taskAvailableFrame(runtimeID, taskID string) ([]byte, error) {
 	})
 }
 
+// NotifyFileChangeRevert asks the daemon watching runtimeID to restore a
+// rejected file change in its local worktree. Delivery is best-effort.
+func (h *Hub) NotifyFileChangeRevert(runtimeID string, payload protocol.FileChangeRevertPayload) {
+	if h == nil || runtimeID == "" {
+		return
+	}
+	data, err := fileChangeRevertFrame(payload)
+	if err != nil {
+		slog.Warn("file change revert frame marshal failed", "error", err, "file_change_id", payload.FileChangeID)
+		return
+	}
+	delivered, _ := h.notifyFrame(runtimeID, data, "")
+	if !delivered {
+		slog.Warn("file change revert not delivered: daemon offline or slow",
+			"runtime_id", runtimeID,
+			"file_change_id", payload.FileChangeID,
+			"file_path", payload.FilePath,
+		)
+	}
+}
+
+func fileChangeRevertFrame(payload protocol.FileChangeRevertPayload) ([]byte, error) {
+	return json.Marshal(protocol.Message{
+		Type:    protocol.EventDaemonFileChangeRevert,
+		Payload: mustMarshalRaw(payload),
+	})
+}
+
 func mustMarshalRaw(v any) json.RawMessage {
 	data, err := json.Marshal(v)
 	if err != nil {

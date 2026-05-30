@@ -414,6 +414,37 @@ func (c *Client) GetWorkspaceRepos(ctx context.Context, workspaceID string) (*Wo
 	return &resp, nil
 }
 
+// ChangeSetFileRequest mirrors handler.ReportFileChangeRequest for the daemon
+// upload path. Kept local so the daemon package has no import cycle on handler.
+type ChangeSetFileRequest struct {
+	FilePath     string  `json:"file_path"`
+	OldPath      *string `json:"old_path,omitempty"`
+	ChangeType   string  `json:"change_type"` // create, modify, delete, rename
+	DiffContent  string  `json:"diff_content"`
+	LinesAdded   int32   `json:"lines_added"`
+	LinesRemoved int32   `json:"lines_removed"`
+	OldContent   *string `json:"old_content,omitempty"`
+	NewContent   *string `json:"new_content,omitempty"`
+	IsBinary     bool    `json:"is_binary"`
+	IsTruncated  bool    `json:"is_truncated"`
+}
+
+// ChangeSetRequest is the body for POST /api/daemon/tasks/{taskId}/change-set.
+type ChangeSetRequest struct {
+	ChatSessionID string                 `json:"chat_session_id"`
+	TaskID        string                 `json:"task_id"`
+	RepoURL       string                 `json:"repo_url"`
+	WorktreePath  string                 `json:"worktree_path"`
+	BaseSha       string                 `json:"base_sha"`
+	HeadSha       string                 `json:"head_sha"`
+	Files         []ChangeSetFileRequest `json:"files"`
+}
+
+// ReportChangeSet uploads git diff data for a completed task.
+func (c *Client) ReportChangeSet(ctx context.Context, taskID string, req ChangeSetRequest) error {
+	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/change-set", taskID), req, nil)
+}
+
 func (c *Client) postJSON(ctx context.Context, path string, reqBody any, respBody any) error {
 	var body io.Reader
 	if reqBody != nil {

@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/repocache"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // HealthResponse is returned by the daemon's local health endpoint.
@@ -112,12 +115,80 @@ func (d *Daemon) shutdownHandler() http.HandlerFunc {
 	}
 }
 
+// fileChangeRevertHandler restores a rejected file change in the local worktree.
+func (d *Daemon) fileChangeRevertHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		setLocalDaemonCORS(w, r)
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+
+		var payload protocol.FileChangeRevertPayload
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		if payload.WorktreePath == "" {
+			http.Error(w, "worktree_path is required", http.StatusBadRequest)
+			return
+		}
+		if payload.FilePath == "" {
+			http.Error(w, "file_path is required", http.StatusBadRequest)
+			return
+		}
+
+		if err := revertFileChange(payload); err != nil {
+			d.logger.Warn("file change revert failed",
+				"error", err,
+				"file_change_id", payload.FileChangeID,
+				"file_path", payload.FilePath,
+			)
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		d.logger.Info("file change reverted",
+			"file_change_id", payload.FileChangeID,
+			"file_path", payload.FilePath,
+			"change_type", payload.ChangeType,
+		)
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{"status": "reverted"})
+	}
+}
+
+func setLocalDaemonCORS(w http.ResponseWriter, r *http.Request) {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" || !isLocalhostOrigin(origin) {
+		return
+	}
+	w.Header().Set("Access-Control-Allow-Origin", origin)
+	w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+	w.Header().Set("Vary", "Origin")
+}
+
+func isLocalhostOrigin(origin string) bool {
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "localhost" || host == "127.0.0.1" || host == "[::1]"
+}
+
 // serveHealth runs the health HTTP server on the given listener.
 // Blocks until ctx is cancelled.
 func (d *Daemon) serveHealth(ctx context.Context, ln net.Listener, startedAt time.Time) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", d.healthHandler(startedAt))
 	mux.HandleFunc("/shutdown", d.shutdownHandler())
+	mux.HandleFunc("/file-changes/revert", d.fileChangeRevertHandler())
 
 	mux.HandleFunc("/repo/checkout", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {

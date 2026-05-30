@@ -114,6 +114,16 @@ type Environment struct {
 	// emitted (fresh install).
 	OpenclawIncludeRoot string
 
+	// GitRepoPath is the source repository used to create WorkDir as an
+	// isolated git worktree (non-empty only when MULTICA_REPOSITORY_PATH is
+	// set and PrepareRepositoryWorkdir succeeded).
+	GitRepoPath string
+	// BaseSHA is the HEAD commit of GitRepoPath at the time
+	// PrepareRepositoryWorkdir ran — i.e., the commit the agent's worktree
+	// is pinned to.  Used by the diff collector so it can compute file
+	// changes without needing merge-base heuristics.
+	BaseSHA string
+
 	logger *slog.Logger // for cleanup logging
 }
 
@@ -162,6 +172,23 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 		RootDir: envRoot,
 		WorkDir: workDir,
 		logger:  logger,
+	}
+
+	// Optionally initialise workDir as an isolated git worktree so the daemon
+	// can collect real file-level diffs after the agent completes.
+	// Non-fatal: a failure here logs a warning and continues with an empty
+	// workdir (legacy behaviour). PrepareRepositoryWorkdir may have removed
+	// workDir and failed to recreate it, so ensure it exists before we write
+	// context files.
+	if baseSHA, repoInitErr := PrepareRepositoryWorkdir(workDir, logger); repoInitErr != nil {
+		logger.Warn("execenv: repository workdir init failed; continuing with empty workdir",
+			"error", repoInitErr)
+		if mkErr := os.MkdirAll(workDir, 0o755); mkErr != nil {
+			return nil, fmt.Errorf("execenv: recreate workdir after failed repo init: %w", mkErr)
+		}
+	} else if baseSHA != "" {
+		env.GitRepoPath = os.Getenv(EnvVarRepositoryPath)
+		env.BaseSHA = baseSHA
 	}
 
 	// Write context files into workdir (skills go to provider-native paths).

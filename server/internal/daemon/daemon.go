@@ -2110,6 +2110,15 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot int) {
 
 	d.reportTaskResult(ctx, task.ID, result, taskLog)
 
+	// Collect git diffs and upload a change-set for chat tasks.
+	// Non-fatal: a collection failure never affects task completion state.
+	// Only runs when the task completed successfully and has a work directory
+	// (required to find checked-out repos) and a chat session (required by
+	// the server's change-set API).
+	if result.Status == "completed" && result.WorkDir != "" && task.ChatSessionID != "" {
+		collectAndReportChangeSet(ctx, d.client, task, result.WorkDir, result.BaseSHA, result.TaskStartBaseline, taskLog)
+	}
+
 	// Write GC metadata after the task finishes so the periodic GC loop
 	// can look up the parent record (issue / chat session / autopilot run /
 	// task itself for quick-create) later. Written last so that a mid-task
@@ -2423,6 +2432,15 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 
 	reused := task.PriorWorkDir != "" && env.WorkDir == task.PriorWorkDir
+
+	var taskStartBaseline map[string]string
+	if captured, capErr := CaptureWorkdirBaseline(env.WorkDir); capErr != nil {
+		taskLog.Warn("capture task-start baseline failed (falling back to git diff)", "error", capErr)
+	} else {
+		taskStartBaseline = captured
+		taskLog.Debug("task-start baseline captured", "files", len(taskStartBaseline))
+	}
+
 	taskLog.Info("starting agent",
 		"provider", provider,
 		"workdir", env.WorkDir,
@@ -2590,6 +2608,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		})
 	}
 
+	withBaseline := func(tr TaskResult) TaskResult {
+		tr.TaskStartBaseline = taskStartBaseline
+		return tr
+	}
+
 	switch result.Status {
 	case "completed":
 		if result.Output == "" {
@@ -2598,15 +2621,16 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			// calls (e.g. posting comments via CLI, pushing code). Treat as
 			// a normal completion so the task is not incorrectly marked as
 			// blocked.
-			return TaskResult{
-				Status:    "completed",
-				Comment:   "",
-				SessionID: result.SessionID,
-				WorkDir:   env.WorkDir,
-				EnvRoot:   env.RootDir,
-				Usage:     usageEntries,
-			}, nil
-		}
+		return withBaseline(TaskResult{
+			Status:    "completed",
+			Comment:   "",
+			SessionID: result.SessionID,
+			WorkDir:   env.WorkDir,
+			EnvRoot:   env.RootDir,
+			BaseSHA:   env.BaseSHA,
+			Usage:     usageEntries,
+		}), nil
+	}
 		// Detect "poisoned" terminal output: the agent didn't reach a real
 		// conclusion but emitted a known fallback marker (iteration limit,
 		// fallback meta message). Route through the blocked path with a
@@ -2618,24 +2642,26 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			taskLog.Warn("agent finished with poisoned fallback output, classifying as blocked",
 				"failure_reason", reason,
 			)
-			return TaskResult{
-				Status:        "blocked",
-				Comment:       result.Output,
-				SessionID:     result.SessionID,
-				WorkDir:       env.WorkDir,
-				EnvRoot:       env.RootDir,
-				Usage:         usageEntries,
-				FailureReason: reason,
-			}, nil
-		}
-		return TaskResult{
+		return withBaseline(TaskResult{
+			Status:        "blocked",
+			Comment:       result.Output,
+			SessionID:     result.SessionID,
+			WorkDir:       env.WorkDir,
+			EnvRoot:       env.RootDir,
+			BaseSHA:       env.BaseSHA,
+			Usage:         usageEntries,
+			FailureReason: reason,
+		}), nil
+	}
+		return withBaseline(TaskResult{
 			Status:    "completed",
 			Comment:   result.Output,
 			SessionID: result.SessionID,
 			WorkDir:   env.WorkDir,
 			EnvRoot:   env.RootDir,
+			BaseSHA:   env.BaseSHA,
 			Usage:     usageEntries,
-		}, nil
+		}), nil
 	case "timeout":
 		// Surface session_id/work_dir so the chat resume pointer is kept
 		// in sync even when the agent times out after building a session.
@@ -2652,15 +2678,16 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			)
 			failureReason = reason
 		}
-		return TaskResult{
-			Status:        "blocked",
-			Comment:       comment,
-			SessionID:     result.SessionID,
-			WorkDir:       env.WorkDir,
-			EnvRoot:       env.RootDir,
-			FailureReason: failureReason,
-			Usage:         usageEntries,
-		}, nil
+	return withBaseline(TaskResult{
+		Status:        "blocked",
+		Comment:       comment,
+		SessionID:     result.SessionID,
+		WorkDir:       env.WorkDir,
+		EnvRoot:       env.RootDir,
+		BaseSHA:       env.BaseSHA,
+		FailureReason: failureReason,
+		Usage:         usageEntries,
+	}), nil
 	case "idle_watchdog":
 		// The idle watchdog force-stopped the run because the backend
 		// went silent (e.g. claude blocked on a tool call against a
@@ -2671,29 +2698,31 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		if comment == "" {
 			comment = idleWatchdogReason(d.cfg.AgentIdleWatchdog)
 		}
-		return TaskResult{
-			Status:        "blocked",
-			Comment:       comment,
-			SessionID:     result.SessionID,
-			WorkDir:       env.WorkDir,
-			EnvRoot:       env.RootDir,
-			FailureReason: "idle_watchdog",
-			Usage:         usageEntries,
-		}, nil
+	return withBaseline(TaskResult{
+		Status:        "blocked",
+		Comment:       comment,
+		SessionID:     result.SessionID,
+		WorkDir:       env.WorkDir,
+		EnvRoot:       env.RootDir,
+		BaseSHA:       env.BaseSHA,
+		FailureReason: "idle_watchdog",
+		Usage:         usageEntries,
+	}), nil
 	case "cancelled":
 		// Server cancelled the task (e.g. issue reassignment, user cancel).
 		// handleTask's cancelledByPoll branch already discards this result,
 		// so this case is mainly defensive — and preserves the "cancelled"
 		// status string for the "agent finished" log line so operators can
 		// distinguish "task cancelled by server" from a real timeout.
-		return TaskResult{
-			Status:    "cancelled",
-			Comment:   "task cancelled by server",
-			SessionID: result.SessionID,
-			WorkDir:   env.WorkDir,
-			EnvRoot:   env.RootDir,
-			Usage:     usageEntries,
-		}, nil
+	return withBaseline(TaskResult{
+		Status:    "cancelled",
+		Comment:   "task cancelled by server",
+		SessionID: result.SessionID,
+		WorkDir:   env.WorkDir,
+		EnvRoot:   env.RootDir,
+		BaseSHA:   env.BaseSHA,
+		Usage:     usageEntries,
+	}), nil
 	default:
 		errMsg := result.Error
 		if errMsg == "" {
@@ -2717,15 +2746,16 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				"failure_reason", failureReason,
 			)
 		}
-		return TaskResult{
-			Status:        "blocked",
-			Comment:       errMsg,
-			SessionID:     result.SessionID,
-			WorkDir:       env.WorkDir,
-			EnvRoot:       env.RootDir,
-			Usage:         usageEntries,
-			FailureReason: failureReason,
-		}, nil
+	return withBaseline(TaskResult{
+		Status:        "blocked",
+		Comment:       errMsg,
+		SessionID:     result.SessionID,
+		WorkDir:       env.WorkDir,
+		EnvRoot:       env.RootDir,
+		BaseSHA:       env.BaseSHA,
+		Usage:         usageEntries,
+		FailureReason: failureReason,
+	}), nil
 	}
 }
 

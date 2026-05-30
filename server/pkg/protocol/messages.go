@@ -174,3 +174,50 @@ type DaemonHeartbeatPendingLocalSkillImport struct {
 	ID       string `json:"id"`
 	SkillKey string `json:"skill_key"`
 }
+
+// ChangeSetCreatedPayload is broadcast when a daemon finishes uploading a
+// batch of code changes for a task.
+type ChangeSetCreatedPayload struct {
+	ChatSessionID     string `json:"chat_session_id"`
+	TaskID            string `json:"task_id,omitempty"`
+	ChangeSetID       string `json:"change_set_id"`
+	TotalFilesChanged int    `json:"total_files_changed"`
+	TotalLinesAdded   int    `json:"total_lines_added"`
+	TotalLinesRemoved int    `json:"total_lines_removed"`
+}
+
+// FileChangeCreatedPayload is broadcast when a single file change record is
+// created inside a change_set.
+type FileChangeCreatedPayload struct {
+	ChatSessionID string `json:"chat_session_id"`
+	TaskID        string `json:"task_id,omitempty"`
+	ChangeSetID   string `json:"change_set_id"`
+	FileChangeID  string `json:"file_change_id"`
+	FilePath      string `json:"file_path"`
+	ChangeType    string `json:"change_type"`
+	LinesAdded    int    `json:"lines_added"`
+	LinesRemoved  int    `json:"lines_removed"`
+}
+
+// FileChangeReviewUpdatedPayload is broadcast when a user updates the review
+// status of a file change.
+type FileChangeReviewUpdatedPayload struct {
+	ChatSessionID string `json:"chat_session_id"`
+	FileChangeID  string `json:"file_change_id"`
+	ReviewStatus  string `json:"review_status"`
+}
+
+// FileChangeRevertPayload instructs a local daemon to restore a rejected file
+// change in the task worktree.
+type FileChangeRevertPayload struct {
+	FileChangeID  string `json:"file_change_id"`
+	WorktreePath  string `json:"worktree_path"`
+	BaseSHA       string `json:"base_sha,omitempty"`
+	ChangeType    string `json:"change_type"`
+	FilePath      string `json:"file_path"`
+	OldPath       string `json:"old_path,omitempty"`
+	OldContent    string `json:"old_content,omitempty"`
+	HasOldContent bool   `json:"has_old_content"`
+	IsBinary      bool   `json:"is_binary"`
+	IsTruncated   bool   `json:"is_truncated"`
+}

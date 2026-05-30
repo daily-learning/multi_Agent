@@ -33,7 +33,7 @@ import { inboxKeys } from "../inbox/queries";
 import { notificationPreferenceOptions } from "../notification-preferences/queries";
 import { workspaceKeys, workspaceListOptions } from "../workspace/queries";
 import type { Workspace } from "../types/workspace";
-import { chatKeys } from "../chat/queries";
+import { chatKeys, codeArtifactsKeys } from "../chat/queries";
 import { useChatStore } from "../chat";
 import { resolvePostAuthDestination, useHasOnboarded } from "../paths";
 import type {
@@ -69,6 +69,9 @@ import type {
   ChatMessage,
   ChatPendingTask,
   InvitationCreatedPayload,
+  ChangeSetCreatedPayload,
+  FileChangeCreatedPayload,
+  FileChangeReviewUpdatedPayload,
 } from "../types";
 
 const chatWsLogger = createLogger("chat.ws");
@@ -376,6 +379,8 @@ export function useRealtimeSync(
       // cache) AND the chat-specific ws.on() handlers below. The two
       // channels are independent — onAny dispatch and ws.on are separate
       // subscriptions.
+      // Code artifact events are handled by dedicated handlers below.
+      "change_set:created", "file_change:created", "file_change:review_updated",
     ]);
 
     const unsubAny = ws.onAny((msg) => {
@@ -869,6 +874,60 @@ export function useRealtimeSync(
       qc.setQueryData(chatKeys.sessions(id), patch);
     });
 
+    // --- Code artifact events (diff view) ---
+    //
+    // change_set:created fires after a task finishes and the daemon uploads
+    // the full diff. Invalidate the per-task change-set query so
+    // FileChangesPanel auto-refreshes and shows the new card.
+    const unsubChangeSetCreated = ws.on("change_set:created", (p) => {
+      const payload = p as ChangeSetCreatedPayload;
+      const { chat_session_id: sessionId, task_id: taskId } = payload;
+      if (!sessionId) return;
+      chatWsLogger.info("change_set:created", payload);
+      // Refresh the per-task and per-session change-set queries.
+      if (taskId) {
+        qc.invalidateQueries({
+          queryKey: codeArtifactsKeys.changeSetsByTask(sessionId, taskId),
+        });
+      }
+      qc.invalidateQueries({
+        queryKey: codeArtifactsKeys.changeSets(sessionId),
+      });
+      // The changed-files list (version history) also needs updating.
+      qc.invalidateQueries({
+        queryKey: codeArtifactsKeys.changedFiles(sessionId),
+      });
+    });
+
+    // file_change:created fires once per changed file inside a change set.
+    // Invalidate the file-changes list for the relevant change set.
+    const unsubFileChangeCreated = ws.on("file_change:created", (p) => {
+      const payload = p as FileChangeCreatedPayload;
+      const { chat_session_id: sessionId, change_set_id: changeSetId } = payload;
+      if (!sessionId || !changeSetId) return;
+      chatWsLogger.info("file_change:created", { sessionId, changeSetId });
+      qc.invalidateQueries({
+        queryKey: codeArtifactsKeys.fileChanges(sessionId, changeSetId),
+      });
+      qc.invalidateQueries({
+        queryKey: codeArtifactsKeys.changedFiles(sessionId),
+      });
+    });
+
+    // file_change:review_updated fires when a user accepts or rejects a file
+    // change. Refresh the file-changes list so the badge updates immediately.
+    const unsubFileChangeReviewUpdated = ws.on("file_change:review_updated", (p) => {
+      const payload = p as FileChangeReviewUpdatedPayload;
+      const { chat_session_id: sessionId } = payload;
+      if (!sessionId) return;
+      chatWsLogger.info("file_change:review_updated", payload);
+      // We don't know the changeSetId from this payload alone, so invalidate
+      // all file-change queries for this session.
+      qc.invalidateQueries({
+        queryKey: ["code-artifacts", sessionId, "file-changes"],
+      });
+    });
+
     // chat:session_deleted fires after a hard delete. The originating tab has
     // already optimistically dropped the row via useDeleteChatSession; this
     // handler keeps OTHER tabs/devices in sync and also clears the active
@@ -932,6 +991,9 @@ export function useRealtimeSync(
       unsubChatSessionRead();
       unsubChatSessionDeleted();
       unsubChatSessionUpdated();
+      unsubChangeSetCreated();
+      unsubFileChangeCreated();
+      unsubFileChangeReviewUpdated();
       timers.forEach(clearTimeout);
       timers.clear();
     };

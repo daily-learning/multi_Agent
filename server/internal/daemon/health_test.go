@@ -6,6 +6,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -241,5 +244,41 @@ func assertActiveTaskCount(t *testing.T, h http.HandlerFunc, want int64) {
 	}
 	if resp.ActiveTaskCount != want {
 		t.Errorf("active_task_count: got %d, want %d", resp.ActiveTaskCount, want)
+	}
+}
+
+func TestFileChangeRevertHandler(t *testing.T) {
+	t.Parallel()
+
+	workdir := t.TempDir()
+	created := filepath.Join(workdir, "new.txt")
+	if err := os.WriteFile(created, []byte("agent"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	d := &Daemon{logger: slog.Default()}
+	handler := d.fileChangeRevertHandler()
+
+	body, err := json.Marshal(map[string]any{
+		"file_change_id":  "fc-1",
+		"worktree_path":   workdir,
+		"change_type":     "create",
+		"file_path":       "new.txt",
+		"has_old_content": false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/file-changes/revert", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(created); !os.IsNotExist(err) {
+		t.Fatalf("expected created file removed, stat err=%v", err)
 	}
 }

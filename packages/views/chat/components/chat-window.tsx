@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "motion/react";
-import { Minus, Maximize2, Minimize2, ChevronDown, ChevronRight, Plus, Check, Trash2, Pencil } from "lucide-react";
+import { Minus, Maximize2, Minimize2, ChevronDown, ChevronRight, Plus, Check, Trash2, Pencil, FolderOpen } from "lucide-react";
 import { Button } from "@multica/ui/components/ui/button";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import {
@@ -29,7 +29,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useAuthStore } from "@multica/core/auth";
 import { agentListOptions, memberListOptions } from "@multica/core/workspace/queries";
 import { canAssignAgent } from "@multica/views/issues/components";
-import { api } from "@multica/core/api";
+import { api, ApiError } from "@multica/core/api";
 import { useAgentPresenceDetail, useWorkspaceAgentAvailability } from "@multica/core/agents";
 import { useFileUpload } from "@multica/core/hooks/use-file-upload";
 import { ActorAvatar } from "../../common/actor-avatar";
@@ -48,7 +48,7 @@ import {
   useMarkChatSessionRead,
   useUpdateChatSession,
 } from "@multica/core/chat/mutations";
-import { useChatStore } from "@multica/core/chat";
+import { useChatStore, DRAFT_NEW_SESSION } from "@multica/core/chat";
 import { ChatMessageList, ChatMessageSkeleton } from "./chat-message-list";
 import { ChatInput } from "./chat-input";
 import {
@@ -59,7 +59,10 @@ import {
 } from "./context-anchor";
 import { ChatResizeHandles } from "./chat-resize-handles";
 import { useChatResize } from "./use-chat-resize";
+import { ChangedFilesList } from "./changed-files-list";
+import { FileHistoryPanel } from "./file-history-panel";
 import { createLogger } from "@multica/core/logger";
+import { toast } from "sonner";
 import type { Agent, ChatMessage, ChatPendingTask, ChatSession } from "@multica/core/types";
 import { useT } from "../../i18n";
 
@@ -75,13 +78,14 @@ export function ChatWindow() {
   const setOpen = useChatStore((s) => s.setOpen);
   const setActiveSession = useChatStore((s) => s.setActiveSession);
   const setSelectedAgentId = useChatStore((s) => s.setSelectedAgentId);
+  const setInputDraft = useChatStore((s) => s.setInputDraft);
   const user = useAuthStore((s) => s.user);
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   // Single sessions cache. The dropdown groups locally into "active" /
   // "archived" — eliminating the separate active/all queries that used
   // to drift during the WS-invalidate window.
-  const { data: sessions = [] } = useQuery(chatSessionsOptions(wsId));
+  const { data: sessions = [], isFetched: sessionsFetched } = useQuery(chatSessionsOptions(wsId));
   const { data: rawMessages, isLoading: messagesLoading } = useQuery(
     chatMessagesOptions(activeSessionId ?? ""),
   );
@@ -186,6 +190,34 @@ export function ChatWindow() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- markRead ref stable
   }, [isOpen, activeSessionId, currentHasUnread]);
 
+  const clearSessionCaches = useCallback(
+    (sessionId: string) => {
+      qc.removeQueries({ queryKey: chatKeys.messages(sessionId) });
+      qc.removeQueries({ queryKey: chatKeys.pendingTask(sessionId) });
+    },
+    [qc],
+  );
+
+  const clearStaleSession = useCallback(
+    (sessionId: string) => {
+      uiLogger.warn("clearStaleSession", { sessionId });
+      if (useChatStore.getState().activeSessionId === sessionId) {
+        setActiveSession(null);
+      }
+      clearSessionCaches(sessionId);
+    },
+    [clearSessionCaches, setActiveSession],
+  );
+
+  // localStorage may hold a session id from before a DB reset / hard delete.
+  // Once the sessions list has loaded, drop any active id that no longer
+  // exists so the UI doesn't sit on 404 queries until the user sends.
+  useEffect(() => {
+    if (!activeSessionId || !sessionsFetched) return;
+    if (sessions.some((s) => s.id === activeSessionId)) return;
+    clearStaleSession(activeSessionId);
+  }, [activeSessionId, sessions, sessionsFetched, clearStaleSession]);
+
   // Focus-mode anchor: derived from route each render. Prepended to the
   // outgoing message when focus is on; the anchor persists across sends
   // (focus mode tracks the user's page, not a per-message attachment).
@@ -220,12 +252,35 @@ export function ChatWindow() {
   const sessionPromiseRef = useRef<Promise<string | null> | null>(null);
   const ensureSession = useCallback(
     async (titleSeed: string): Promise<string | null> => {
-      if (activeSessionId) return activeSessionId;
       if (!activeAgent) return null;
       if (sessionPromiseRef.current) return sessionPromiseRef.current;
 
       const promise = (async () => {
         try {
+          let sessionId = activeSessionId;
+
+          if (sessionId) {
+            if (sessionsFetched) {
+              if (!sessions.some((s) => s.id === sessionId)) {
+                clearStaleSession(sessionId);
+                sessionId = null;
+              }
+            } else {
+              try {
+                await api.getChatSession(sessionId);
+              } catch (err) {
+                if (err instanceof ApiError && err.status === 404) {
+                  clearStaleSession(sessionId);
+                  sessionId = null;
+                } else {
+                  throw err;
+                }
+              }
+            }
+          }
+
+          if (sessionId) return sessionId;
+
           const session = await createSession.mutateAsync({
             agent_id: activeAgent.id,
             title: titleSeed.slice(0, 50),
@@ -238,7 +293,14 @@ export function ChatWindow() {
       sessionPromiseRef.current = promise;
       return promise;
     },
-    [activeSessionId, activeAgent, createSession],
+    [
+      activeSessionId,
+      activeAgent,
+      createSession,
+      sessions,
+      sessionsFetched,
+      clearStaleSession,
+    ],
   );
 
   const handleUploadFile = useCallback(
@@ -327,21 +389,40 @@ export function ChatWindow() {
       setActiveSession(sessionId);
       apiLogger.debug("sendChatMessage.optimistic", { sessionId, optimisticId: optimistic.id });
 
-      const result = await api.sendChatMessage(sessionId, finalContent, attachmentIds);
-      apiLogger.info("sendChatMessage.success", {
-        sessionId,
-        messageId: result.message_id,
-        taskId: result.task_id,
-      });
-      // Replace the temporary task_id with the server's real one (so the WS
-      // task: handlers can match against it) and snap the anchor to the
-      // server's created_at — keeping the elapsed-seconds reading stable.
-      qc.setQueryData<ChatPendingTask>(chatKeys.pendingTask(sessionId), {
-        task_id: result.task_id,
-        status: "queued",
-        created_at: result.created_at,
-      });
-      qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) });
+      try {
+        const result = await api.sendChatMessage(sessionId, finalContent, attachmentIds);
+        apiLogger.info("sendChatMessage.success", {
+          sessionId,
+          messageId: result.message_id,
+          taskId: result.task_id,
+        });
+        // Replace the temporary task_id with the server's real one (so the WS
+        // task: handlers can match against it) and snap the anchor to the
+        // server's created_at — keeping the elapsed-seconds reading stable.
+        qc.setQueryData<ChatPendingTask>(chatKeys.pendingTask(sessionId), {
+          task_id: result.task_id,
+          status: "queued",
+          created_at: result.created_at,
+        });
+        qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) });
+      } catch (err) {
+        apiLogger.warn("sendChatMessage.error", { sessionId, err });
+        qc.setQueryData<ChatMessage[]>(
+          chatKeys.messages(sessionId),
+          (old) => old?.filter((m) => m.id !== optimistic.id) ?? [],
+        );
+        qc.setQueryData(chatKeys.pendingTask(sessionId), {});
+
+        const sessionGone = err instanceof ApiError && err.status === 404;
+        if (sessionGone) {
+          clearStaleSession(sessionId);
+          setInputDraft(DRAFT_NEW_SESSION, finalContent);
+          toast.error(t(($) => $.window.session_gone_toast));
+        } else {
+          setInputDraft(sessionId, finalContent);
+          toast.error(t(($) => $.window.send_failed_toast));
+        }
+      }
     },
     [
       activeSessionId,
@@ -350,6 +431,9 @@ export function ChatWindow() {
       ensureSession,
       qc,
       setActiveSession,
+      clearStaleSession,
+      setInputDraft,
+      t,
     ],
   );
 
@@ -433,6 +517,16 @@ export function ChatWindow() {
 
   const isExpanded = useChatStore((s) => s.isExpanded);
 
+  // File history panel state from store.
+  const activeFileHistoryBySession = useChatStore((s) => s.activeFileHistoryBySession);
+  const setActiveFileHistory = useChatStore((s) => s.setActiveFileHistory);
+  const activeFileHistory = activeSessionId
+    ? (activeFileHistoryBySession[activeSessionId] ?? null)
+    : null;
+
+  // Local toggle for the "changed files" panel (session-level file list).
+  const [showChangedFiles, setShowChangedFiles] = useState(false);
+
   const windowRef = useRef<HTMLDivElement>(null);
   const { renderWidth, renderHeight, isAtMax, boundsReady, isDragging, toggleExpand, startDrag } = useChatResize(windowRef);
 
@@ -496,6 +590,30 @@ export function ChatWindow() {
           />
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
+          {activeSessionId && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className={showChangedFiles || !!activeFileHistory ? "text-foreground bg-accent" : "text-muted-foreground"}
+                    onClick={() => {
+                      if (activeFileHistory) {
+                        setActiveFileHistory(activeSessionId, null);
+                        setShowChangedFiles(true);
+                      } else {
+                        setShowChangedFiles((v) => !v);
+                      }
+                    }}
+                  />
+                }
+              >
+                <FolderOpen />
+              </TooltipTrigger>
+              <TooltipContent side="top">已变更文件</TooltipContent>
+            </Tooltip>
+          )}
           <Tooltip>
             <TooltipTrigger
               render={
@@ -531,14 +649,31 @@ export function ChatWindow() {
         </div>
       </div>
 
-      {/* Messages / skeleton / empty state */}
-      {showSkeleton ? (
+      {/* File history panel — overlays full content area */}
+      {activeFileHistory && activeSessionId ? (
+        <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
+          <FileHistoryPanel
+            sessionId={activeSessionId}
+            filePath={activeFileHistory.filePath}
+            onClose={() => {
+              setActiveFileHistory(activeSessionId, null);
+              setShowChangedFiles(true);
+            }}
+          />
+        </div>
+      ) : showChangedFiles && activeSessionId ? (
+        /* Changed files list — replaces message area when toggled */
+        <div className="flex flex-1 flex-col min-h-0 overflow-hidden border-b">
+          <ChangedFilesList sessionId={activeSessionId} />
+        </div>
+      ) : showSkeleton ? (
         <ChatMessageSkeleton />
       ) : hasMessages ? (
         <ChatMessageList
           messages={messages}
           pendingTask={pendingTask}
           availability={availability}
+          sessionId={activeSessionId}
         />
       ) : (
         <EmptyState

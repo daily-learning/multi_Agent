@@ -142,4 +142,12 @@ type TaskResult struct {
 	EnvRoot       string           `json:"-"`                    // env root dir for writing GC metadata (not sent to server)
 	FailureReason string           `json:"-"`                    // classifier forwarded to FailTask on the blocked path; empty falls back to 'agent_error'
 	Usage         []TaskUsageEntry `json:"usage,omitempty"`      // per-model token usage
+	// BaseSHA is the HEAD commit of the source repository at the time the
+	// worktree was created (non-empty only when MULTICA_REPOSITORY_PATH is
+	// set). Forwarded to the diff collector so it uses the exact pre-agent
+	// SHA instead of heuristic merge-base resolution.
+	BaseSHA string `json:"-"`
+	// TaskStartBaseline captures workdir file contents immediately before
+	// the agent runs. Used to compute incremental diffs for follow-up tasks.
+	TaskStartBaseline map[string]string `json:"-"`
 }

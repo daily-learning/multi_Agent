@@ -28,6 +28,7 @@ import type { ChatMessage, ChatPendingTask, TaskMessagePayload, TaskFailureReaso
 import type { ChatTimelineItem } from "@multica/core/chat";
 import { failureReasonLabel } from "../../agents/components/tabs/task-failure";
 import { TaskStatusPill } from "./task-status-pill";
+import { FileChangesPanel } from "./file-changes-panel";
 import { formatElapsedMs } from "../lib/format";
 import { splitTimeline, extractCopyText } from "../lib/copy-text";
 import { useT } from "../../i18n";
@@ -43,12 +44,15 @@ interface ChatMessageListProps {
   pendingTask: ChatPendingTask | null | undefined;
   /** Resolved presence; pass `undefined` while loading to keep the pill copy neutral. */
   availability: AgentAvailability | undefined;
+  /** Active chat session ID — used to scope code-artifact queries. */
+  sessionId: string | null;
 }
 
 export function ChatMessageList({
   messages,
   pendingTask,
   availability,
+  sessionId,
 }: ChatMessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const fadeStyle = useScrollFade(scrollRef);
@@ -89,10 +93,11 @@ export function ChatMessageList({
        *  than issue-detail's px-8 because the chat window can be narrow. */}
       <div className="mx-auto w-full max-w-4xl px-5 py-4 space-y-4">
         {messages.map((msg) => (
-          <MessageBubble
+          <MessageBubbleWithArtifacts
             key={msg.id}
             message={msg}
             isPending={!!pendingTaskId && msg.task_id === pendingTaskId}
+            sessionId={sessionId}
           />
         ))}
         {hasLive && (
@@ -151,6 +156,32 @@ function toTimelineItem(m: TaskMessagePayload): ChatTimelineItem {
 }
 
 // ─── Message bubbles ─────────────────────────────────────────────────────
+
+/**
+ * Thin wrapper that renders the bubble and, for completed assistant messages
+ * with a task_id, appends the FileChangesPanel below.
+ */
+function MessageBubbleWithArtifacts({
+  message,
+  isPending,
+  sessionId,
+}: {
+  message: ChatMessage;
+  isPending: boolean;
+  sessionId: string | null;
+}) {
+  return (
+    <div>
+      <MessageBubble message={message} isPending={isPending} />
+      {message.role === "assistant" &&
+        !isPending &&
+        !!message.task_id &&
+        !!sessionId && (
+          <FileChangesPanel sessionId={sessionId} taskId={message.task_id} />
+        )}
+    </div>
+  );
+}
 
 function MessageBubble({ message, isPending }: { message: ChatMessage; isPending: boolean }) {
   if (message.role === "user") {

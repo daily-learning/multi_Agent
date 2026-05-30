@@ -398,7 +398,14 @@ func isAgentTaskTerminal(status string) bool {
 }
 
 // cleanTaskDir removes a task directory and logs the result.
+// If the workdir inside taskDir was initialised as a git worktree via
+// MULTICA_REPOSITORY_PATH, unregister it from the source repo first so
+// .git/worktrees/ stays tidy.
 func (d *Daemon) cleanTaskDir(taskDir string) {
+	workDir := filepath.Join(taskDir, "workdir")
+	if repoPath := os.Getenv(execenv.EnvVarRepositoryPath); repoPath != "" {
+		execenv.RemoveWorktree(repoPath, workDir, d.logger)
+	}
 	if err := os.RemoveAll(taskDir); err != nil {
 		d.logger.Warn("gc: remove task dir failed", "dir", taskDir, "error", err)
 	} else {
