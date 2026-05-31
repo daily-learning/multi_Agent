@@ -499,3 +499,31 @@ func (c *Client) getJSON(ctx context.Context, path string, respBody any) error {
 	}
 	return json.NewDecoder(resp.Body).Decode(respBody)
 }
+
+// ChangeSetFileRequest mirrors handler.ReportFileChangeRequest for the daemon upload path.
+type ChangeSetFileRequest struct {
+	FilePath     string  `json:"file_path"`
+	OldPath      *string `json:"old_path,omitempty"`
+	ChangeType   string  `json:"change_type"`
+	DiffContent  string  `json:"diff_content"`
+	LinesAdded   int32   `json:"lines_added"`
+	LinesRemoved int32   `json:"lines_removed"`
+	OldContent   *string `json:"old_content,omitempty"`
+	NewContent   *string `json:"new_content,omitempty"`
+	IsBinary     bool    `json:"is_binary"`
+	IsTruncated  bool    `json:"is_truncated"`
+}
+
+type ChangeSetRequest struct {
+	ChatSessionID string                 `json:"chat_session_id"`
+	TaskID        string                 `json:"task_id"`
+	RepoURL       string                 `json:"repo_url"`
+	WorktreePath  string                 `json:"worktree_path"`
+	BaseSha       string                 `json:"base_sha"`
+	HeadSha       string                 `json:"head_sha"`
+	Files         []ChangeSetFileRequest `json:"files"`
+}
+
+func (c *Client) ReportChangeSet(ctx context.Context, taskID string, req ChangeSetRequest) error {
+	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/change-set", taskID), req, nil)
+}

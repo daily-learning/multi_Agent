@@ -296,6 +296,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 		r.Post("/runtimes/{runtimeId}/recover-orphans", h.RecoverOrphanedTasks)
 		r.Post("/tasks/{taskId}/session", h.PinTaskSession)
+		r.Post("/tasks/{taskId}/change-set", h.ReportChangeSet)
 	})
 
 	// Protected API routes
@@ -621,6 +622,16 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Post("/unarchive", h.UnarchiveChatSession)
 					r.Post("/plan", h.SubmitPlan)
 					r.Delete("/plan", h.ClearPlan)
+
+					// Code artifact endpoints (diff view / version history)
+					r.Get("/change-sets", h.ListChangeSets)
+					r.Get("/change-sets/{changeSetId}/file-changes", h.ListFileChanges)
+					r.Get("/changed-files", h.ListChangedFiles)
+					r.Get("/files/history", h.ListFileHistory)
+					r.Get("/files/diff", h.GetFileDiff)
+					r.Get("/file-snapshots/{snapshotId}", h.GetFileSnapshot)
+					r.Get("/file-changes/{fileChangeId}/diff", h.GetFileChangeDiff)
+					r.Patch("/file-changes/{fileChangeId}/review", h.UpdateFileChangeReview)
 				})
 			})
 			r.Get("/api/chat/plans/{planId}", h.GetPlan)

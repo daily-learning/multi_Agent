@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useState, useRef, useMemo } from "react";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "@multica/ui/lib/utils";
@@ -22,10 +22,12 @@ import { Badge } from "@multica/ui/components/ui/badge";
 import { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
 import { useAutoScroll } from "@multica/ui/hooks/use-auto-scroll";
 import { isTaskMessageTaskId, taskMessagesOptions } from "@multica/core/chat/queries";
+import { extractArtifactTaskId } from "@multica/core/chat";
 import { Markdown } from "@multica/views/common/markdown";
 import { copyMarkdown } from "../../editor";
 import { StepConfirmationCard } from "./step-confirmation-card";
 import { ArtifactSummaryCard } from "./artifact-summary-card";
+import { FileChangesPanel } from "./file-changes-panel";
 import { AttachmentList } from "../../issues/components/comment-card";
 import type { AgentAvailability } from "@multica/core/agents";
 import type { ChatMessage, ChatPendingTask, TaskMessagePayload, TaskFailureReason } from "@multica/core/types";
@@ -92,6 +94,18 @@ export function ChatMessageList({
   const hasLive = showLiveTimeline && liveTimeline.length > 0;
   const showStatusPill = !!pendingTaskId && !pendingAlreadyPersisted && !!pendingTask;
 
+  // Group execution steps may emit an artifact_summary system card without a
+  // matching assistant bubble (agent changed files but returned no text).
+  const assistantTaskIds = useMemo(
+    () =>
+      new Set(
+        messages
+          .filter((m) => m.role === "assistant" && m.task_id)
+          .map((m) => m.task_id as string),
+      ),
+    [messages],
+  );
+
   return (
     <div ref={scrollRef} style={fadeStyle} className="flex-1 overflow-y-auto">
       {/* Inner container matches issue / project detail width convention
@@ -108,6 +122,7 @@ export function ChatMessageList({
             participants={participants}
             orchestratorAgentId={orchestratorAgentId}
             sessionId={sessionId}
+            assistantTaskIds={assistantTaskIds}
           />
         ))}
         {hasLive && (
@@ -174,6 +189,7 @@ function MessageBubble({
   participants,
   orchestratorAgentId,
   sessionId,
+  assistantTaskIds,
 }: {
   message: ChatMessage;
   isPending: boolean;
@@ -181,6 +197,7 @@ function MessageBubble({
   participants?: import("@multica/core/types").ChatParticipant[];
   orchestratorAgentId?: string | null;
   sessionId?: string;
+  assistantTaskIds: Set<string>;
 }) {
   // System messages: centered, muted, no bubble.
   if (message.role === "system") {
@@ -190,7 +207,28 @@ function MessageBubble({
     }
     // PR9: Artifact summary cards for file change detection.
     if (message.message_type === "artifact_summary") {
-      return <ArtifactSummaryCard message={message} />;
+      const artifactTaskId =
+        message.task_id ?? extractArtifactTaskId(message.metadata);
+      const showDiffPanel =
+        !!sessionId &&
+        !!artifactTaskId &&
+        !assistantTaskIds.has(artifactTaskId);
+
+      return (
+        <div className="space-y-1.5">
+          <ArtifactSummaryCard message={message} />
+          {showDiffPanel && (
+            <div className="flex justify-center">
+              <div className="w-full max-w-lg">
+                <FileChangesPanel
+                  sessionId={sessionId}
+                  taskId={artifactTaskId}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      );
     }
     return (
       <div className="flex justify-center">
@@ -219,13 +257,18 @@ function MessageBubble({
   }
 
   return (
-    <AssistantMessage
-      message={message}
-      isPending={isPending}
-      sessionKind={sessionKind}
-      participants={participants}
-      orchestratorAgentId={orchestratorAgentId}
-    />
+    <div className="w-full">
+      <AssistantMessage
+        message={message}
+        isPending={isPending}
+        sessionKind={sessionKind}
+        participants={participants}
+        orchestratorAgentId={orchestratorAgentId}
+      />
+      {!isPending && message.task_id && sessionId && (
+        <FileChangesPanel sessionId={sessionId} taskId={message.task_id} />
+      )}
+    </div>
   );
 }
 

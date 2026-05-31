@@ -118,3 +118,100 @@ export function activePlanOptions(sessionId: string) {
     staleTime: Infinity,
   });
 }
+
+// ---------------------------------------------------------------------------
+// Code artifact query keys + options
+// ---------------------------------------------------------------------------
+
+export const codeArtifactsKeys = {
+  changeSets: (sessionId: string) =>
+    ["code-artifacts", sessionId, "change-sets"] as const,
+  changeSetsByTask: (sessionId: string, taskId: string) =>
+    ["code-artifacts", sessionId, "change-sets", "task", taskId] as const,
+  fileChanges: (sessionId: string, changeSetId: string) =>
+    ["code-artifacts", sessionId, "file-changes", changeSetId] as const,
+  changedFiles: (sessionId: string) =>
+    ["code-artifacts", sessionId, "changed-files"] as const,
+  fileHistory: (sessionId: string, filePath: string) =>
+    ["code-artifacts", sessionId, "file-history", filePath] as const,
+  fileSnapshot: (sessionId: string, snapshotId: string) =>
+    ["code-artifacts", sessionId, "snapshot", snapshotId] as const,
+  fileDiff: (sessionId: string, from: string, to: string) =>
+    ["code-artifacts", sessionId, "diff", from, to] as const,
+  fileChangeDiff: (
+    sessionId: string,
+    fileChangeId: string,
+    compare: "incremental" | "original",
+  ) =>
+    ["code-artifacts", sessionId, "file-change-diff", fileChangeId, compare] as const,
+};
+
+export function changeSetsOptions(sessionId: string, taskId?: string) {
+  return queryOptions({
+    queryKey: taskId
+      ? codeArtifactsKeys.changeSetsByTask(sessionId, taskId)
+      : codeArtifactsKeys.changeSets(sessionId),
+    queryFn: () => api.listChangeSets(sessionId, taskId ? { taskId } : undefined),
+    enabled: !!sessionId,
+    staleTime: Infinity,
+  });
+}
+
+export function fileChangesOptions(sessionId: string, changeSetId: string) {
+  return queryOptions({
+    queryKey: codeArtifactsKeys.fileChanges(sessionId, changeSetId),
+    queryFn: () => api.listFileChanges(sessionId, changeSetId),
+    enabled: !!sessionId && !!changeSetId,
+    staleTime: Infinity,
+  });
+}
+
+export function changedFilesOptions(sessionId: string) {
+  return queryOptions({
+    queryKey: codeArtifactsKeys.changedFiles(sessionId),
+    queryFn: () => api.listChangedFiles(sessionId),
+    enabled: !!sessionId,
+    staleTime: Infinity,
+  });
+}
+
+export function fileHistoryOptions(sessionId: string, filePath: string) {
+  return queryOptions({
+    queryKey: codeArtifactsKeys.fileHistory(sessionId, filePath),
+    queryFn: () => api.listFileHistory(sessionId, filePath),
+    enabled: !!sessionId && !!filePath,
+    staleTime: Infinity,
+  });
+}
+
+export function fileSnapshotOptions(sessionId: string, snapshotId: string) {
+  return queryOptions({
+    queryKey: codeArtifactsKeys.fileSnapshot(sessionId, snapshotId),
+    queryFn: () => api.getFileSnapshot(sessionId, snapshotId),
+    enabled: !!sessionId && !!snapshotId,
+    staleTime: Infinity,
+  });
+}
+
+export function fileDiffOptions(sessionId: string, from: string, to: string) {
+  return queryOptions({
+    queryKey: codeArtifactsKeys.fileDiff(sessionId, from, to),
+    queryFn: () => api.getFileDiff(sessionId, from, to),
+    enabled: !!sessionId && !!from && !!to,
+    staleTime: Infinity,
+  });
+}
+
+export function fileChangeDiffOptions(
+  sessionId: string,
+  fileChangeId: string,
+  compare: "incremental" | "original",
+  enabled = true,
+) {
+  return queryOptions({
+    queryKey: codeArtifactsKeys.fileChangeDiff(sessionId, fileChangeId, compare),
+    queryFn: () => api.getFileChangeDiff(sessionId, fileChangeId, compare),
+    enabled: enabled && !!sessionId && !!fileChangeId,
+    staleTime: Infinity,
+  });
+}

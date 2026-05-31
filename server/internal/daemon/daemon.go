@@ -2149,6 +2149,11 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot int) {
 
 	d.reportTaskResult(ctx, task.ID, result, taskLog)
 
+	// Collect git/baseline diffs and upload a change-set for chat tasks.
+	if result.Status == "completed" && result.WorkDir != "" && task.ChatSessionID != "" {
+		collectAndReportChangeSet(ctx, d.client, task, result.WorkDir, result.BaseSHA, result.TaskStartBaseline, taskLog)
+	}
+
 	// Write GC metadata after the task finishes so the periodic GC loop
 	// can look up the parent record (issue / chat session / autopilot run /
 	// task itself for quick-create) later. Written last so that a mid-task
@@ -2459,6 +2464,17 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		artifactBaseline, artifactBaselineWarnings = CaptureArtifactSnapshot(env.WorkDir)
 	}
 
+	// Code artifacts: capture workdir text baseline before the agent runs.
+	var taskStartBaseline map[string]string
+	if env.WorkDir != "" {
+		if captured, capErr := CaptureWorkdirBaseline(env.WorkDir); capErr != nil {
+			taskLog.Warn("task-start baseline capture failed (non-fatal)", "error", capErr)
+		} else {
+			taskStartBaseline = captured
+			taskLog.Debug("task-start baseline captured", "files", len(taskStartBaseline))
+		}
+	}
+
 	prompt := BuildPrompt(task, provider)
 
 	// Pass the daemon's auth credentials and context so the spawned agent CLI
@@ -2712,6 +2728,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		})
 	}
 
+	withBaseline := func(tr TaskResult) TaskResult {
+		tr.TaskStartBaseline = taskStartBaseline
+		return tr
+	}
+
 	switch result.Status {
 	case "completed":
 		if result.Output == "" {
@@ -2720,7 +2741,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			// calls (e.g. posting comments via CLI, pushing code). Treat as
 			// a normal completion so the task is not incorrectly marked as
 			// blocked.
-			return TaskResult{
+			return withBaseline(TaskResult{
 				Status:                   "completed",
 				Comment:                  "",
 				SessionID:                result.SessionID,
@@ -2729,7 +2750,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				Usage:                    usageEntries,
 				ArtifactBaseline:         artifactBaseline,
 				ArtifactBaselineWarnings: artifactBaselineWarnings,
-			}, nil
+			}), nil
 		}
 		// Detect "poisoned" terminal output: the agent didn't reach a real
 		// conclusion but emitted a known fallback marker (iteration limit,
@@ -2752,7 +2773,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				FailureReason: reason,
 			}, nil
 		}
-		return TaskResult{
+		return withBaseline(TaskResult{
 			Status:                   "completed",
 			Comment:                  result.Output,
 			SessionID:                result.SessionID,
@@ -2761,7 +2782,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			Usage:                    usageEntries,
 			ArtifactBaseline:         artifactBaseline,
 			ArtifactBaselineWarnings: artifactBaselineWarnings,
-		}, nil
+		}), nil
 	case "timeout":
 		// Surface session_id/work_dir so the chat resume pointer is kept
 		// in sync even when the agent times out after building a session.

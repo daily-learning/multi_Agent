@@ -136,3 +136,88 @@ export interface ExecutionPlan {
 export interface ActivePlanResponse {
   plan: ExecutionPlan | null;
 }
+
+// ---------------------------------------------------------------------------
+// Code Artifact types (diff view / version history / selected code context)
+// ---------------------------------------------------------------------------
+
+export interface ChangeSet {
+  id: string;
+  chat_session_id: string;
+  task_id: string | null;
+  repo_url?: string | null;
+  base_sha?: string | null;
+  head_sha?: string | null;
+  status: "collecting" | "ready" | "failed";
+  total_files_changed: number;
+  total_lines_added: number;
+  total_lines_removed: number;
+  created_at: string;
+  updated_at: string;
+  files?: FileChangeSummary[];
+}
+
+export interface FileChangeSummary {
+  id: string;
+  change_set_id: string;
+  task_id: string | null;
+  file_path: string;
+  old_path?: string | null;
+  change_type: "create" | "modify" | "delete" | "rename" | "copy";
+  lines_added: number;
+  lines_removed: number;
+  is_binary: boolean;
+  is_truncated: boolean;
+  review_status: "pending" | "accepted" | "rejected";
+  created_at: string;
+}
+
+export interface FileChangeDetail extends FileChangeSummary {
+  diff_content: string;
+  old_snapshot_id?: string | null;
+  new_snapshot_id?: string | null;
+  revert?: FileChangeRevertRequest | null;
+}
+
+export interface FileChangeRevertRequest {
+  file_change_id: string;
+  worktree_path: string;
+  base_sha?: string;
+  change_type: FileChangeSummary["change_type"];
+  file_path: string;
+  old_path?: string;
+  old_content?: string;
+  has_old_content: boolean;
+  is_binary: boolean;
+  is_truncated: boolean;
+}
+
+export interface FileSnapshot {
+  id: string;
+  chat_session_id: string;
+  file_path: string;
+  content: string | null;
+  content_sha256: string;
+  version_number: number;
+  size_bytes: number;
+  is_binary: boolean;
+  is_truncated: boolean;
+  created_at: string;
+}
+
+export interface ChangedFile {
+  file_path: string;
+  latest_version_number: number;
+  latest_snapshot_id: string;
+  last_changed_at: string;
+  total_versions: number;
+}
+
+export interface SelectedCodeContext {
+  filePath: string;
+  snapshotId: string;
+  versionNumber: number;
+  startLine: number;
+  endLine: number;
+  selectedText: string;
+}

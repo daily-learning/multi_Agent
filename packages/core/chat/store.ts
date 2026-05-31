@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { StorageAdapter } from "../types";
+import type { SelectedCodeContext } from "../types/chat";
 import { getCurrentSlug, registerForWorkspaceRehydration } from "../platform/workspace-storage";
 import { createLogger } from "../logger";
 
@@ -99,6 +100,10 @@ export interface ChatState {
   chatWidth: number;
   chatHeight: number;
   isExpanded: boolean;
+
+  selectedCodeBySession: Record<string, SelectedCodeContext | null>;
+  activeFileHistoryBySession: Record<string, { filePath: string } | null>;
+
   setOpen: (open: boolean) => void;
   toggle: () => void;
   setActiveSession: (id: string | null) => void;
@@ -110,6 +115,8 @@ export interface ChatState {
   /** Persist raw size and auto-exit expanded mode. */
   setChatSize: (width: number, height: number) => void;
   setExpanded: (expanded: boolean) => void;
+  setSelectedCodeContext: (sessionId: string, ctx: SelectedCodeContext | null) => void;
+  setActiveFileHistory: (sessionId: string, value: { filePath: string } | null) => void;
 }
 
 export interface ChatStoreOptions {
@@ -139,6 +146,8 @@ export function createChatStore(options: ChatStoreOptions) {
     chatWidth: Number(storage.getItem(CHAT_WIDTH_KEY)) || CHAT_DEFAULT_W,
     chatHeight: Number(storage.getItem(CHAT_HEIGHT_KEY)) || CHAT_DEFAULT_H,
     isExpanded: storage.getItem(wsKey(CHAT_EXPANDED_KEY)) === "true",
+    selectedCodeBySession: {},
+    activeFileHistoryBySession: {},
     setOpen: (open) => {
       logger.debug("setOpen", { from: get().isOpen, to: open });
       storage.setItem(OPEN_KEY, String(open));
@@ -205,6 +214,23 @@ export function createChatStore(options: ChatStoreOptions) {
         storage.removeItem(wsKey(CHAT_EXPANDED_KEY));
       }
       set({ isExpanded: expanded });
+    },
+    setSelectedCodeContext: (sessionId, ctx) => {
+      logger.debug("setSelectedCodeContext", { sessionId, hasCtx: !!ctx });
+      set((state) => ({
+        selectedCodeBySession: {
+          ...state.selectedCodeBySession,
+          [sessionId]: ctx,
+        },
+      }));
+    },
+    setActiveFileHistory: (sessionId, value) => {
+      set((state) => ({
+        activeFileHistoryBySession: {
+          ...state.activeFileHistoryBySession,
+          [sessionId]: value,
+        },
+      }));
     },
   }));
 

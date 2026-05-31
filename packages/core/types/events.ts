@@ -86,7 +86,10 @@ export type WSEventType =
   | "github_installation:deleted"
   | "pull_request:linked"
   | "pull_request:updated"
-  | "pull_request:unlinked";
+  | "pull_request:unlinked"
+  | "change_set:created"
+  | "file_change:created"
+  | "file_change:review_updated";
 
 export interface WSMessage<T = unknown> {
   type: WSEventType;
@@ -360,4 +363,30 @@ export interface InvitationDeclinedPayload {
 export interface InvitationRevokedPayload {
   invitation_id: string;
   invitee_email: string;
+}
+
+export interface ChangeSetCreatedPayload {
+  chat_session_id: string;
+  task_id?: string;
+  change_set_id: string;
+  total_files_changed: number;
+  total_lines_added: number;
+  total_lines_removed: number;
+}
+
+export interface FileChangeCreatedPayload {
+  chat_session_id: string;
+  task_id?: string;
+  change_set_id: string;
+  file_change_id: string;
+  file_path: string;
+  change_type: string;
+  lines_added: number;
+  lines_removed: number;
+}
+
+export interface FileChangeReviewUpdatedPayload {
+  chat_session_id: string;
+  file_change_id: string;
+  review_status: string;
 }

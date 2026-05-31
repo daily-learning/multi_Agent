@@ -9,6 +9,7 @@
     "placeholder_archived": "此会话已归档",
     "placeholder_named": "告诉 {{name}} 该做什么...",
     "placeholder_default": "告诉我该做什么...",
+    "placeholder_code_selection": "描述要如何修改选中的代码...",
     "raw_agent_mention_error": "请从 @ 下拉菜单选择智能体，确保消息能正确路由。",
     "send_tooltip": "发送",
     "stop_tooltip": "停止"
@@ -152,6 +153,9 @@
     "card_tooltip_project": "Multica 知道你正在看项目 \"{{label}}\"",
     "aria_stop": "停止共享当前页面",
     "aria_start": "把当前页面共享给 Multica"
+  },
+  "code_selection": {
+    "clear_aria": "清除选中的代码"
   },
   "no_agent_banner": "需要先有一个智能体才能开始对话。",
   "offline_banner": {

@@ -963,7 +963,14 @@ func (s *ChatPlanService) OnStepTaskCompleted(ctx context.Context, taskID pgtype
 
 	// PR9: Create artifact system message if there are changed files.
 	if artifactSummary != nil && artifactSummary.TotalChangedFiles > 0 {
-		metaBytes, _ := json.Marshal(artifactSummary)
+		meta := map[string]any{}
+		if artBytes, err := json.Marshal(artifactSummary); err == nil {
+			_ = json.Unmarshal(artBytes, &meta)
+		}
+		// Link to the step task so the UI can open the full change-set diff panel
+		// when the agent produced file changes but no assistant reply text.
+		meta["task_id"] = util.UUIDToString(taskID)
+		metaBytes, _ := json.Marshal(meta)
 		msgContent := artifactSummary.Summary
 		if msgContent == "" {
 			msgContent = fmt.Sprintf("Changed %d files", artifactSummary.TotalChangedFiles)

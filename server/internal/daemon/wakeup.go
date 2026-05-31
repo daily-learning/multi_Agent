@@ -287,6 +287,13 @@ func (d *Daemon) readTaskWakeupMessages(conn *websocket.Conn, taskWakeups chan<-
 				continue
 			}
 			d.handleWSHeartbeatAck(context.Background(), &ack)
+		case protocol.EventDaemonFileChangeRevert:
+			payload, err := decodeFileChangeRevertPayload(msg.Payload)
+			if err != nil {
+				d.logger.Debug("file change revert invalid payload", "error", err)
+				continue
+			}
+			go d.handleFileChangeRevert(context.Background(), payload)
 		}
 	}
 }

@@ -32,7 +32,7 @@ import { inboxKeys } from "../inbox/queries";
 import { notificationPreferenceOptions } from "../notification-preferences/queries";
 import { workspaceKeys, workspaceListOptions } from "../workspace/queries";
 import type { Workspace } from "../types/workspace";
-import { chatKeys } from "../chat/queries";
+import { chatKeys, codeArtifactsKeys } from "../chat/queries";
 import { useChatStore } from "../chat";
 import { resolvePostAuthDestination, useHasOnboarded } from "../paths";
 import type {
@@ -67,6 +67,9 @@ import type {
   ChatMessage,
   ChatPendingTask,
   InvitationCreatedPayload,
+  ChangeSetCreatedPayload,
+  FileChangeCreatedPayload,
+  FileChangeReviewUpdatedPayload,
 } from "../types";
 
 const chatWsLogger = createLogger("chat.ws");
@@ -359,6 +362,7 @@ export function useRealtimeSync(
       "chat:plan_created", "chat:plan_cancelled", "chat:plan_completed",
       "chat:step_awaiting_approval", "chat:step_queued", "chat:step_running",
       "chat:step_completed", "chat:step_failed", "chat:step_cancelled", "chat:step_skipped",
+      "change_set:created", "file_change:created", "file_change:review_updated",
       // task:message stays out of the prefix path because it fires per
       // streamed message during a long run — invalidating the snapshot on
       // every message would flood the network. Specific chat handlers below
@@ -908,6 +912,36 @@ export function useRealtimeSync(
       }),
     );
 
+    const unsubChangeSetCreated = ws.on("change_set:created", (p) => {
+      const payload = p as ChangeSetCreatedPayload;
+      const { chat_session_id: sessionId, task_id: taskId } = payload;
+      if (!sessionId) return;
+      if (taskId) {
+        qc.invalidateQueries({
+          queryKey: codeArtifactsKeys.changeSetsByTask(sessionId, taskId),
+        });
+      }
+      qc.invalidateQueries({ queryKey: codeArtifactsKeys.changeSets(sessionId) });
+      qc.invalidateQueries({ queryKey: codeArtifactsKeys.changedFiles(sessionId) });
+    });
+
+    const unsubFileChangeCreated = ws.on("file_change:created", (p) => {
+      const payload = p as FileChangeCreatedPayload;
+      const { chat_session_id: sessionId, change_set_id: changeSetId } = payload;
+      if (!sessionId || !changeSetId) return;
+      qc.invalidateQueries({
+        queryKey: codeArtifactsKeys.fileChanges(sessionId, changeSetId),
+      });
+      qc.invalidateQueries({ queryKey: codeArtifactsKeys.changedFiles(sessionId) });
+    });
+
+    const unsubFileChangeReviewUpdated = ws.on("file_change:review_updated", (p) => {
+      const payload = p as FileChangeReviewUpdatedPayload;
+      const { chat_session_id: sessionId } = payload;
+      if (!sessionId) return;
+      qc.invalidateQueries({ queryKey: ["code-artifacts", sessionId, "file-changes"] });
+    });
+
     return () => {
       unsubAny();
       unsubIssueUpdated();
@@ -947,6 +981,9 @@ export function useRealtimeSync(
       unsubChatSessionDeleted();
       unsubChatSessionUpdated();
       unsubStepHandlers.forEach((unsub) => unsub());
+      unsubChangeSetCreated();
+      unsubFileChangeCreated();
+      unsubFileChangeReviewUpdated();
       timers.forEach(clearTimeout);
       timers.clear();
     };

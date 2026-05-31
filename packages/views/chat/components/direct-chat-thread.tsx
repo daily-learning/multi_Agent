@@ -12,9 +12,13 @@ import {
 } from "@multica/core/chat/queries";
 import { useMarkChatSessionRead } from "@multica/core/chat/mutations";
 import { useAgentPresenceDetail } from "@multica/core/agents";
+import { useChatStore } from "@multica/core/chat";
 import type { ChatMessage, ChatPendingTask } from "@multica/core/types";
 import { ChatInput } from "./chat-input";
 import { ChatMessageList, ChatMessageSkeleton } from "./chat-message-list";
+import { FileHistoryPanel } from "./file-history-panel";
+import { SelectedCodeBadge } from "./selected-code-badge";
+import { buildMessageWithSelection } from "../utils/build-message-with-selection";
 
 interface DirectChatThreadProps {
   sessionId: string;
@@ -40,6 +44,15 @@ export function DirectChatThread({ sessionId }: DirectChatThreadProps) {
   const presence = useAgentPresenceDetail(wsId, agentId);
   const availability = presence === "loading" ? undefined : presence.availability;
 
+  const activeFileHistory = useChatStore(
+    (s) => s.activeFileHistoryBySession[sessionId] ?? null,
+  );
+  const setActiveFileHistory = useChatStore((s) => s.setActiveFileHistory);
+  const selectedCode = useChatStore(
+    (s) => s.selectedCodeBySession[sessionId] ?? null,
+  );
+  const setSelectedCodeContext = useChatStore((s) => s.setSelectedCodeContext);
+
   // Mark read on open when session has unread.
   useEffect(() => {
     if (!session?.has_unread) {
@@ -61,12 +74,16 @@ export function DirectChatThread({ sessionId }: DirectChatThreadProps) {
 
   const handleSend = useCallback(
     async (content: string, attachmentIds?: string[]) => {
+      const codeContext =
+        useChatStore.getState().selectedCodeBySession[sessionId] ?? null;
+      const finalContent = buildMessageWithSelection(content, codeContext);
+
       const sentAt = new Date().toISOString();
       const optimistic: ChatMessage = {
         id: `optimistic-${Date.now()}`,
         chat_session_id: sessionId,
         role: "user",
-        content,
+        content: finalContent,
         task_id: null,
         created_at: sentAt,
       };
@@ -81,7 +98,8 @@ export function DirectChatThread({ sessionId }: DirectChatThreadProps) {
         created_at: sentAt,
       });
 
-      const result = await api.sendChatMessage(sessionId, content, attachmentIds);
+      const result = await api.sendChatMessage(sessionId, finalContent, attachmentIds);
+      useChatStore.getState().setSelectedCodeContext(sessionId, null);
       qc.setQueryData<ChatPendingTask>(chatKeys.pendingTask(sessionId), {
         task_id: result.task_id,
         status: "queued",
@@ -104,6 +122,18 @@ export function DirectChatThread({ sessionId }: DirectChatThreadProps) {
 
   if (isLoading) return <ChatMessageSkeleton />;
 
+  if (activeFileHistory) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <FileHistoryPanel
+          sessionId={sessionId}
+          filePath={activeFileHistory.filePath}
+          onClose={() => setActiveFileHistory(sessionId, null)}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <ChatMessageList
@@ -120,6 +150,14 @@ export function DirectChatThread({ sessionId }: DirectChatThreadProps) {
         agentName={directAgent?.name}
         draftKeyOverride={sessionId}
         editorKeyOverride={agentId ?? sessionId}
+        topSlot={
+          selectedCode ? (
+            <SelectedCodeBadge
+              context={selectedCode}
+              onClear={() => setSelectedCodeContext(sessionId, null)}
+            />
+          ) : undefined
+        }
       />
     </div>
   );

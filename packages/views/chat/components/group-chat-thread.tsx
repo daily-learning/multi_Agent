@@ -12,9 +12,13 @@ import {
 } from "@multica/core/chat/queries";
 import { useMarkChatSessionRead } from "@multica/core/chat/mutations";
 import { useAgentPresenceDetail } from "@multica/core/agents";
+import { useChatStore } from "@multica/core/chat";
 import type { ChatMessage, ChatPendingTask } from "@multica/core/types";
 import { ChatInput } from "./chat-input";
 import { ChatMessageList } from "./chat-message-list";
+import { FileHistoryPanel } from "./file-history-panel";
+import { SelectedCodeBadge } from "./selected-code-badge";
+import { buildMessageWithSelection } from "../utils/build-message-with-selection";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { Crown, Users } from "lucide-react";
 import {
@@ -56,6 +60,15 @@ export function GroupChatThread({ sessionId }: GroupChatThreadProps) {
     [orchestratorAgentId, participants],
   );
 
+  const activeFileHistory = useChatStore(
+    (s) => s.activeFileHistoryBySession[sessionId] ?? null,
+  );
+  const setActiveFileHistory = useChatStore((s) => s.setActiveFileHistory);
+  const selectedCode = useChatStore(
+    (s) => s.selectedCodeBySession[sessionId] ?? null,
+  );
+  const setSelectedCodeContext = useChatStore((s) => s.setSelectedCodeContext);
+
   // Mark read on open when session has unread.
   useEffect(() => {
     if (!session?.has_unread) {
@@ -78,12 +91,15 @@ export function GroupChatThread({ sessionId }: GroupChatThreadProps) {
   const handleSend = useCallback(
     async (content: string, attachmentIds?: string[]) => {
       const mentionIds = extractGroupAgentMentionIds(content, participants);
+      const codeContext =
+        useChatStore.getState().selectedCodeBySession[sessionId] ?? null;
+      const finalContent = buildMessageWithSelection(content, codeContext);
       const sentAt = new Date().toISOString();
       const optimistic: ChatMessage = {
         id: `optimistic-${Date.now()}`,
         chat_session_id: sessionId,
         role: "user",
-        content,
+        content: finalContent,
         task_id: null,
         created_at: sentAt,
       };
@@ -100,10 +116,11 @@ export function GroupChatThread({ sessionId }: GroupChatThreadProps) {
 
       const result = await api.sendChatMessage(
         sessionId,
-        content,
+        finalContent,
         attachmentIds,
         mentionIds.length > 0 ? mentionIds : undefined,
       );
+      useChatStore.getState().setSelectedCodeContext(sessionId, null);
       qc.setQueryData<ChatPendingTask>(chatKeys.pendingTask(sessionId), {
         task_id: result.task_id,
         status: "queued",
@@ -137,6 +154,18 @@ export function GroupChatThread({ sessionId }: GroupChatThreadProps) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center text-muted-foreground">
         <p className="text-sm">Loading messages...</p>
+      </div>
+    );
+  }
+
+  if (activeFileHistory) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <FileHistoryPanel
+          sessionId={sessionId}
+          filePath={activeFileHistory.filePath}
+          onClose={() => setActiveFileHistory(sessionId, null)}
+        />
       </div>
     );
   }
@@ -182,6 +211,14 @@ export function GroupChatThread({ sessionId }: GroupChatThreadProps) {
         editorKeyOverride={sessionId}
         validateContent={validateContent}
         mentionContext={mentionContext}
+        topSlot={
+          selectedCode ? (
+            <SelectedCodeBadge
+              context={selectedCode}
+              onClear={() => setSelectedCodeContext(sessionId, null)}
+            />
+          ) : undefined
+        }
       />
     </div>
   );

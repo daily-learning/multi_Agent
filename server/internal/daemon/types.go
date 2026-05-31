@@ -239,4 +239,8 @@ type TaskResult struct {
 	ArtifactSummary          *ArtifactSummary                `json:"-"` // set by attachArtifactSummary, sent via CompleteTask param
 	ArtifactBaseline         map[string]artifactFileSnapshot `json:"-"` // internal: carries baseline from runTask → handleTask
 	ArtifactBaselineWarnings []string                        `json:"-"` // internal: warnings from baseline capture
+
+	// Code artifact layer: baseline snapshot for incremental diffs and optional git base SHA.
+	BaseSHA             string            `json:"-"`
+	TaskStartBaseline   map[string]string `json:"-"`
 }

@@ -53,3 +53,12 @@ export function parseArtifactSummary(input: unknown): {
     Array.isArray(raw.changed_files);
   return { artifact: result.data, valid: isValid };
 }
+
+/** Task id stored alongside PR9 artifact metadata for full diff/history UI. */
+export function extractArtifactTaskId(metadata: unknown): string | null {
+  if (metadata == null || typeof metadata !== "object" || Array.isArray(metadata)) {
+    return null;
+  }
+  const taskId = (metadata as Record<string, unknown>).task_id;
+  return typeof taskId === "string" && taskId.length > 0 ? taskId : null;
+}

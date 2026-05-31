@@ -122,7 +122,13 @@ const (
 	EventDaemonHeartbeat     = "daemon:heartbeat"
 	EventDaemonHeartbeatAck  = "daemon:heartbeat_ack"
 	EventDaemonRegister      = "daemon:register"
-	EventDaemonTaskAvailable = "daemon:task_available"
+	EventDaemonTaskAvailable     = "daemon:task_available"
+	EventDaemonFileChangeRevert  = "daemon:file_change_revert"
+
+	// Code artifact events (diff view / version history)
+	EventChangeSetCreated        = "change_set:created"
+	EventFileChangeCreated       = "file_change:created"
+	EventFileChangeReviewUpdated = "file_change:review_updated"
 
 	// GitHub integration events
 	EventGitHubInstallationCreated = "github_installation:created"

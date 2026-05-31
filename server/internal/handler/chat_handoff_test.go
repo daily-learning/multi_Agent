@@ -1068,6 +1068,19 @@ func TestCompleteStepTask_PersistsArtifactSummary(t *testing.T) {
 	if msgCount != 1 {
 		t.Errorf("expected 1 artifact_summary message, got %d", msgCount)
 	}
+
+	var msgMeta []byte
+	testPool.QueryRow(context.Background(),
+		`SELECT metadata FROM chat_message WHERE chat_session_id = $1 AND message_type = 'artifact_summary' LIMIT 1`,
+		sessionID,
+	).Scan(&msgMeta)
+	var meta map[string]any
+	if err := json.Unmarshal(msgMeta, &meta); err != nil {
+		t.Fatalf("unmarshal artifact message metadata: %v", err)
+	}
+	if meta["task_id"] != taskID {
+		t.Errorf("expected metadata task_id=%q, got %v", taskID, meta["task_id"])
+	}
 }
 
 func TestCompleteStepTask_NoArtifactMessageWhenNoChanges(t *testing.T) {
