@@ -90,6 +90,9 @@ export function ChatInput({
   const inputDraft = useChatStore((s) => s.inputDrafts[draftKey] ?? "");
   const setInputDraft = useChatStore((s) => s.setInputDraft);
   const clearInputDraft = useChatStore((s) => s.clearInputDraft);
+  const hasCodeSelection = useChatStore((s) =>
+    activeSessionId ? !!s.selectedCodeBySession[activeSessionId] : false,
+  );
   const [isEmpty, setIsEmpty] = useState(!inputDraft.trim());
   // Number of in-flight uploads. We track this explicitly (rather than
   // peeking at the editor on every render) so the SubmitButton visibly
@@ -183,9 +186,11 @@ export function ChatInput({
     ? t(($) => $.input.placeholder_no_agent)
     : disabled
       ? t(($) => $.input.placeholder_archived)
-      : agentName
-        ? t(($) => $.input.placeholder_named, { name: agentName })
-        : t(($) => $.input.placeholder_default);
+      : hasCodeSelection
+        ? t(($) => $.input.placeholder_code_selection)
+        : agentName
+          ? t(($) => $.input.placeholder_named, { name: agentName })
+          : t(($) => $.input.placeholder_default);
 
   const uploadEnabled = !!onUploadFile && !disabled && !noAgent;
 

@@ -61,6 +61,8 @@ import { ChatResizeHandles } from "./chat-resize-handles";
 import { useChatResize } from "./use-chat-resize";
 import { ChangedFilesList } from "./changed-files-list";
 import { FileHistoryPanel } from "./file-history-panel";
+import { SelectedCodeBadge } from "./selected-code-badge";
+import { buildMessageWithSelection } from "../utils/build-message-with-selection";
 import { createLogger } from "@multica/core/logger";
 import { toast } from "sonner";
 import type { Agent, ChatMessage, ChatPendingTask, ChatSession } from "@multica/core/types";
@@ -79,6 +81,10 @@ export function ChatWindow() {
   const setActiveSession = useChatStore((s) => s.setActiveSession);
   const setSelectedAgentId = useChatStore((s) => s.setSelectedAgentId);
   const setInputDraft = useChatStore((s) => s.setInputDraft);
+  const setSelectedCodeContext = useChatStore((s) => s.setSelectedCodeContext);
+  const selectedCode = useChatStore((s) =>
+    activeSessionId ? s.selectedCodeBySession[activeSessionId] ?? null : null,
+  );
   const user = useAuthStore((s) => s.user);
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: members = [] } = useQuery(memberListOptions(wsId));
@@ -329,7 +335,7 @@ export function ChatWindow() {
       }
 
       const focusOn = useChatStore.getState().focusMode;
-      const finalContent = focusOn && anchorCandidate
+      let messageBody = focusOn && anchorCandidate
         ? `${buildAnchorMarkdown(anchorCandidate)}\n\n${content}`
         : content;
 
@@ -339,16 +345,21 @@ export function ChatWindow() {
         sessionId: activeSessionId,
         isNewSession,
         agentId: activeAgent.id,
-        contentLength: finalContent.length,
+        contentLength: messageBody.length,
         hasAnchor: focusOn && !!anchorCandidate,
+        hasCodeSelection: !!selectedCode,
         attachmentCount: attachmentIds?.length ?? 0,
       });
 
-      const sessionId = await ensureSession(finalContent);
+      const sessionId = await ensureSession(messageBody);
       if (!sessionId) {
         apiLogger.warn("sendChatMessage aborted: ensureSession returned null");
         return;
       }
+
+      const codeContext =
+        useChatStore.getState().selectedCodeBySession[sessionId] ?? null;
+      const finalContent = buildMessageWithSelection(messageBody, codeContext);
 
       // Optimistic burst — everything that gives the user "I sent a message
       // and the agent is now working" feedback fires BEFORE the HTTP roundtrip.
@@ -405,6 +416,7 @@ export function ChatWindow() {
           created_at: result.created_at,
         });
         qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) });
+        setSelectedCodeContext(sessionId, null);
       } catch (err) {
         apiLogger.warn("sendChatMessage.error", { sessionId, err });
         qc.setQueryData<ChatMessage[]>(
@@ -433,6 +445,8 @@ export function ChatWindow() {
       setActiveSession,
       clearStaleSession,
       setInputDraft,
+      setSelectedCodeContext,
+      selectedCode,
       t,
     ],
   );
@@ -708,7 +722,17 @@ export function ChatWindow() {
         disabled={isSessionArchived}
         noAgent={noAgent}
         agentName={activeAgent?.name}
-        topSlot={<ContextAnchorCard />}
+        topSlot={
+          <>
+            <ContextAnchorCard />
+            {selectedCode && activeSessionId && (
+              <SelectedCodeBadge
+                context={selectedCode}
+                onClear={() => setSelectedCodeContext(activeSessionId, null)}
+              />
+            )}
+          </>
+        }
         leftAdornment={
           <AgentDropdown
             agents={availableAgents}

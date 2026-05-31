@@ -10,6 +10,7 @@ import {
   TooltipContent,
 } from "@multica/ui/components/ui/tooltip";
 import type { FileSnapshot } from "@multica/core/types";
+import { useCodeSelection } from "../hooks/use-code-selection";
 
 // ---------------------------------------------------------------------------
 // Props
@@ -17,6 +18,10 @@ import type { FileSnapshot } from "@multica/core/types";
 
 export interface FileContentViewerProps {
   snapshot: FileSnapshot;
+  /** Required when enableSelection is true — scopes selection to this session. */
+  sessionId?: string;
+  /** When true, text selection is captured for conversational partial edits. */
+  enableSelection?: boolean;
   className?: string;
 }
 
@@ -24,9 +29,26 @@ export interface FileContentViewerProps {
 // Component
 // ---------------------------------------------------------------------------
 
-export function FileContentViewer({ snapshot, className }: FileContentViewerProps) {
+export function FileContentViewer({
+  snapshot,
+  sessionId,
+  enableSelection = false,
+  className,
+}: FileContentViewerProps) {
   const [copied, setCopied] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
+
+  const selectionEnabled =
+    enableSelection && !!sessionId && !snapshot.is_binary && !snapshot.is_truncated;
+
+  useCodeSelection({
+    containerRef: contentRef,
+    sessionId: sessionId ?? "",
+    filePath: snapshot.file_path,
+    snapshotId: snapshot.id,
+    versionNumber: snapshot.version_number,
+    enabled: selectionEnabled,
+  });
 
   if (snapshot.is_binary) {
     return (
@@ -38,10 +60,6 @@ export function FileContentViewer({ snapshot, className }: FileContentViewerProp
 
   const content = snapshot.content ?? "";
   const lines = content.split("\n");
-
-  if (snapshot.is_truncated) {
-    // still show what we have, but append a warning at the bottom
-  }
 
   const handleCopy = async () => {
     try {
@@ -59,6 +77,9 @@ export function FileContentViewer({ snapshot, className }: FileContentViewerProp
       <div className="flex items-center justify-between bg-muted/30 px-3 py-1.5 border-b">
         <span className="text-[11px] text-muted-foreground/70">
           v{snapshot.version_number} · {lines.length} 行
+          {selectionEnabled && (
+            <span className="ml-2 text-muted-foreground/50">· 选中代码后可描述修改要求</span>
+          )}
         </span>
         <Tooltip>
           <TooltipTrigger
@@ -81,10 +102,10 @@ export function FileContentViewer({ snapshot, className }: FileContentViewerProp
         </Tooltip>
       </div>
 
-      {/* Code lines */}
+      {/* Code lines — user-select:text enables drag selection for task 3 */}
       <div
         ref={contentRef}
-        className="overflow-x-auto max-h-[420px] overflow-y-auto bg-background"
+        className="overflow-x-auto max-h-[420px] overflow-y-auto bg-background select-text"
       >
         <table className="w-full border-collapse">
           <tbody>

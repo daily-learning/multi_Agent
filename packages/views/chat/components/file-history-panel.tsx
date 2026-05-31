@@ -352,7 +352,11 @@ export function FileHistoryPanel({
                 加载快照…
               </div>
             ) : selectedSnapshot ? (
-              <FileContentViewer snapshot={selectedSnapshot} />
+              <FileContentViewer
+                snapshot={selectedSnapshot}
+                sessionId={sessionId}
+                enableSelection
+              />
             ) : null}
           </div>
         </div>
